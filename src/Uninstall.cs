@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -44,13 +44,20 @@ namespace DeadPixel
                 try { if (Shortcuts.Exists(lnk)) File.Delete(lnk); }
                 catch (Exception ex) { failed.Add(lnk + ": " + ex.Message); }
 
-            var task = RemoveTask(allowElevation);
+            // Файли-пастки: без DEADPIXEL за ними ніхто не стежить. Політика аудиту Windows лишається - без позначок на файлах вона нічого не пише
+            var honey = RemoveTask(HoneyTask, false);
+            if (honey != null) failed.Add(honey);
+            failed.AddRange(Honey.RemoveBaits());
+
+            var task = RemoveTask(TaskName, allowElevation);
             if (task != null) failed.Add(task);
             return failed;
         }
 
-        // Розклад аудиту: завдання \DEADPIXEL\DEADPIXEL Audit і сама папка \DEADPIXEL (schtasks папок не видаляє)
-        static string RemoveTask(bool allowElevation)
+        const string HoneyTask = "DEADPIXEL Honeyfiles";
+
+        // Завдання DEADPIXEL у папці \DEADPIXEL Планувальника; після останнього прибирається й сама папка (schtasks папок не видаляє)
+        static string RemoveTask(string name, bool allowElevation)
         {
             object svc = null;
             try
@@ -61,7 +68,7 @@ namespace DeadPixel
                 try { folder = Call(svc, "GetFolder", "\\" + TaskFolder); }
                 catch { return null; } // папки немає — розклад не вмикали
                 object task = null;
-                try { task = Call(folder, "GetTask", TaskName); } catch { }
+                try { task = Call(folder, "GetTask", name); } catch { }
                 if (task != null)
                 {
                     bool ours = true; // не вдалося прочитати дію — завдання з нашим іменем усе одно наше
@@ -72,13 +79,13 @@ namespace DeadPixel
                     }
                     catch { }
                     if (!ours) return null; // розклад іншої копії DEADPIXEL
-                    try { Call(folder, "DeleteTask", TaskName, 0); }
+                    try { Call(folder, "DeleteTask", name, 0); }
                     catch
                     {
                         // Завдання від ранніх збірок створене з правами адміністратора — видалити можна лише з ними
-                        if (!allowElevation || !DeleteTaskElevated())
-                            return L.T("завдання Планувальника «\\DEADPIXEL\\DEADPIXEL Audit» (потрібні права адміністратора)",
-                                       "the scheduled task \"\\DEADPIXEL\\DEADPIXEL Audit\" (needs administrator rights)");
+                        if (!allowElevation || !DeleteTaskElevated(name))
+                            return L.T("завдання Планувальника «\\DEADPIXEL\\" + name + "» (потрібні права адміністратора)",
+                                       "the scheduled task \"\\DEADPIXEL\\" + name + "\" (needs administrator rights)");
                     }
                 }
                 try { Call(Call(svc, "GetFolder", "\\"), "DeleteFolder", TaskFolder, 0); } catch { } // не порожня або немає прав — лишаємо
@@ -88,11 +95,11 @@ namespace DeadPixel
             finally { if (svc != null) try { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(svc); } catch { } }
         }
 
-        static bool DeleteTaskElevated()
+        static bool DeleteTaskElevated(string name)
         {
             try
             {
-                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /TN \"\\" + TaskFolder + "\\" + TaskName + "\" /F")
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), "/Delete /TN \"\\" + TaskFolder + "\\" + name + "\" /F")
                     { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden };
                 using (var p = Process.Start(psi)) { p.WaitForExit(30000); return p.HasExited && p.ExitCode == 0; }
             }
@@ -118,8 +125,8 @@ namespace DeadPixel
                 return;
             }
 
-            var q = L.T("Це portable-версія: програма живе в одній папці, а поза нею лишає тільки дрібні сліди.\n\nЗараз буде прибрано:\n• автозапуск разом із Windows;\n• ярлики на робочому столі та в меню «Пуск»;\n• розклад аудиту в Планувальнику завдань.\n\nПісля цього DEADPIXEL закриється, і папку програми можна буде видалити.\n\nЗміни, які ви внесли рецептами «Сетапу ПК», лишаються в системі. Якщо хочете їх відкотити — зробіть це до видалення.\n\nПродовжити?",
-                        "This is the portable version: the program lives in one folder and leaves only small traces outside it.\n\nThis will remove:\n• start with Windows;\n• the desktop and Start menu shortcuts;\n• the audit schedule in Task Scheduler.\n\nDEADPIXEL will then close and the program folder can be deleted.\n\nChanges you made with \"PC setup\" recipes stay in the system. If you want to revert them, do it before uninstalling.\n\nContinue?");
+            var q = L.T("Це portable-версія: програма живе в одній папці, а поза нею лишає тільки дрібні сліди.\n\nЗараз буде прибрано:\n• автозапуск разом із Windows;\n• ярлики на робочому столі та в меню «Пуск»;\n• розклад аудиту в Планувальнику завдань;\n• файли-пастки, якщо їх вмикали.\n\nПісля цього DEADPIXEL закриється, і папку програми можна буде видалити.\n\nЗміни, які ви внесли рецептами «Сетапу ПК», лишаються в системі. Якщо хочете їх відкотити — зробіть це до видалення.\n\nПродовжити?",
+                        "This is the portable version: the program lives in one folder and leaves only small traces outside it.\n\nThis will remove:\n• start with Windows;\n• the desktop and Start menu shortcuts;\n• the audit schedule in Task Scheduler;\n• the bait files, if they were turned on.\n\nDEADPIXEL will then close and the program folder can be deleted.\n\nChanges you made with \"PC setup\" recipes stay in the system. If you want to revert them, do it before uninstalling.\n\nContinue?");
             if (MessageBox.Show(owner, q, L.T("Видалити DEADPIXEL", "Remove DEADPIXEL"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
 
             var dataDirs = new[] { Path.Combine(Program.BaseDir, "data"), Path.Combine(Program.BaseDir, "reports"), LocalData };

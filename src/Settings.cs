@@ -23,6 +23,7 @@ namespace DeadPixel
         public bool NotifyApp = false;
         public bool NotifyTemp = true;
         public bool NotifyAudit = true;      // нові серйозні проблеми з аудиту за розкладом
+        public bool HoneyFreeze = true;      // файли-пастки: заморожувати підозрілу програму, а не лише попереджати
         public int GpuTempWarn = 85;
         public int CpuTempWarn = 90;
 

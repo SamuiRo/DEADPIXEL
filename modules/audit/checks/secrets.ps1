@@ -283,7 +283,9 @@ function Get-ExtensionName([string]$Dir, $Manifest) {
                     }
                     $hits += @($files | Where-Object { $_.Extension -in $ext -and $_.BaseName -match $rx -and $_.Length -gt 0 } | ForEach-Object FullName)
                 }
-                $hits = @($hits | Sort-Object -Unique)
+                # Файли-пастки DEADPIXEL (рецепт honeyfiles) - фальшиві навмисно
+                $baits = @(Get-HoneyBaits | ForEach-Object Path)
+                $hits = @($hits | Sort-Object -Unique | Where-Object { $baits -notcontains $_ })
                 if (-not $hits) { return Ok (T 'не знайдено' 'none found') }
                 Issue medium (T "$($hits.Count) шт." "$($hits.Count)") (T 'Назви цих файлів кажуть, що в них паролі, коди відновлення або експорт із менеджера паролів. Викрадачі шукають саме такі назви на Робочому столі, у Документах і Завантаженнях. Якщо папка синхронізується з хмарою - файл лежить і там.' 'These file names suggest passwords, recovery codes or a password manager export. Stealers search for exactly such names on the Desktop, in Documents and Downloads. If the folder syncs to the cloud, the file is there too.') ($hits | Select-Object -First 40)
             }

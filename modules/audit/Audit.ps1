@@ -371,6 +371,13 @@ function Format-Size([long]$b) {
     if ($b -ge 1GB) { (T '{0:N1} ГБ' '{0:N1} GB') -f ($b / 1GB) } elseif ($b -ge 1MB) { (T '{0:N0} МБ' '{0:N0} MB') -f ($b / 1MB) } else { (T '{0:N0} КБ' '{0:N0} KB') -f ($b / 1KB) }
 }
 
+# Файли-пастки рецепта honeyfiles (data\honey\baits.json): їх не читаємо і не рахуємо справжніми секретами
+function Get-HoneyBaits {
+    $f = Join-Path (Split-Path (Get-DataDir)) 'honey\baits.json'
+    if (-not (Test-Path -LiteralPath $f)) { return }
+    try { @((Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json).Baits) | Where-Object { $_ -and $_.Path } } catch { }
+}
+
 # Ноутбук/планшет: від цього залежить, наскільки важливе шифрування диска
 function Test-Portable {
     try { [bool](@((Get-CimInstance Win32_SystemEnclosure).ChassisTypes) | Where-Object { $_ -in 8, 9, 10, 11, 12, 14, 18, 21, 30, 31, 32 }) } catch { $false }

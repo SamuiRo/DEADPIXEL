@@ -328,6 +328,56 @@ namespace DeadPixel
             t.Controls.Add(dataBtn);
             t.SetColumnSpan(dataBtn, 2);
 
+            Heading(t, L.T("Файли-пастки", "Bait files"));
+            var baits = Honey.BaitPaths();
+            bool honeyOn = baits.Count > 0 && Honey.TaskInstalled();
+            int honeyAlerts = 0;
+            try
+            {
+                if (File.Exists(Honey.LogFile))
+                    honeyAlerts = File.ReadAllLines(Honey.LogFile).Count(l =>
+                    {
+                        var f = l.Split('\t'); DateTime d;
+                        return f.Length > 2 && f[1] != "ignore" && DateTime.TryParse(f[0], out d) && d > DateTime.Now.AddDays(-30);
+                    });
+            }
+            catch { }
+            var honeyInfo = new Label { AutoSize = true, MaximumSize = new Size(700, 0), Tag = honeyAlerts > 0 ? "warn" : "muted", Margin = new Padding(3, 4, 3, 4),
+                Text = honeyOn
+                    ? string.Format(L.T("Увімкнено: пасток {0}. Тривог за 30 днів: {1}.", "On: {0} baits. Alerts in 30 days: {1}."), baits.Count, honeyAlerts)
+                    : L.T("Вимкнено. Фальшиві паролі, seed-фраза й ключі там, де їх шукають викрадачі; хто їх відкриє — DEADPIXEL покаже, а підозрілу програму заморозить. Увімкнути — у «Сетапі ПК».",
+                          "Off. Fake passwords, a seed phrase and keys where stealers look for them; whatever opens them is shown by DEADPIXEL, and a suspicious program is frozen. Turn on in \"PC setup\".") };
+            t.Controls.Add(honeyInfo);
+            t.SetColumnSpan(honeyInfo, 2);
+            Check(t, L.T("Заморожувати підозрілі програми (інакше — лише попереджати)", "Freeze suspicious programs (otherwise only warn)"), s.HoneyFreeze, v => { s.HoneyFreeze = v; s.Save(); });
+            var honeyBtns = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0) };
+            honeyBtns.Controls.Add(Btn(honeyOn ? L.T("Налаштувати…", "Configure…") : L.T("Увімкнути в «Сетапі ПК»…", "Turn on in \"PC setup\"…"), (o, e) => TrayApp.RunModule(@"setup\SetupGui.exe", "--open honeyfiles")));
+            if (honeyOn)
+            {
+                // Пастку відкриває Блокнот: системна програма → попередження (а не заморожування), тож перевірка безпечна
+                honeyBtns.Controls.Add(Btn(L.T("Перевірити тривогу", "Test the alert"), (o, e) =>
+                {
+                    var bait = baits.FirstOrDefault(File.Exists);
+                    if (bait == null) { MessageBox.Show(this, L.T("Пасток немає на місці — застосуйте рецепт ще раз.", "The baits are missing — apply the recipe again."), "DEADPIXEL"); return; }
+                    if (MessageBox.Show(this, L.T("Блокнот відкриє пастку, і за 1–2 секунди має з'явитися вікно «Програма відкрила файл-пастку». Закрийте Блокнот без збереження.",
+                                                  "Notepad will open a bait, and within 1–2 seconds a \"A program opened a bait file\" window should appear. Close Notepad without saving."),
+                                        "DEADPIXEL", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
+                        try { System.Diagnostics.Process.Start(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + bait + "\""); } catch (Exception ex) { MessageBox.Show(this, ex.Message, "DEADPIXEL"); }
+                }));
+            }
+            honeyBtns.Controls.Add(Btn(L.T("Журнал тривог", "Alert log"), (o, e) =>
+            {
+                if (File.Exists(Honey.LogFile)) TrayApp.Open(Honey.LogFile);
+                else MessageBox.Show(this, L.T("Тривог ще не було.", "No alerts yet."), "DEADPIXEL");
+            }));
+            honeyBtns.Controls.Add(Btn(L.T("Винятки…", "Exceptions…"), (o, e) =>
+            {
+                try { if (!File.Exists(Honey.AllowFile)) { Honey.AddException("# C:\\path\\to\\program.exe"); } TrayApp.Open(Honey.AllowFile); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, "DEADPIXEL"); }
+            }));
+            t.Controls.Add(honeyBtns);
+            t.SetColumnSpan(honeyBtns, 2);
+
             Heading(t, L.T("Видалення", "Removal"));
             var removeInfo = new Label { AutoSize = true, MaximumSize = new Size(700, 0), Tag = "muted", Margin = new Padding(3, 4, 3, 4),
                 Text = Uninstaller.IsInstalled

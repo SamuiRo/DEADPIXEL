@@ -16,7 +16,7 @@ set INFO=%~dp0obj\AssemblyInfo.cs
 
 "%CSC%" %COMMON% /out:"%~dp0DeadPixel.exe" ^
   /resource:"%~dp0assets\deadpixel.ico",DeadPixel.Icon /resource:"%~dp0assets\deadpixel-warning.ico",DeadPixel.Icon.Warning /resource:"%~dp0assets\deadpixel-alert.ico",DeadPixel.Icon.Alert ^
-  /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll /r:System.Management.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
+  /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Core.dll /r:System.Management.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Web.Extensions.dll ^
   "%INFO%" "%~dp0src\*.cs" || exit /b 1
 
 :: Module GUIs: share the theme with the tray app and modules\common with each other

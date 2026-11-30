@@ -61,6 +61,14 @@
   захищає. У «Блок-листі вразливих драйверів» видно дату оновлення списку.
   *App Control (WDAC) policies and Smart App Control: Smart App Control state and third-party policies; the driver
   blocklist check shows when the list was last updated.*
+- **Файли-пастки для викрадачів паролів** — рецепт `honeyfiles`: фальшиві seed-фраза, паролі й ключі API на
+  Робочому столі й у Документах (не в проєктах). Windows записує, хто їх відкрив, а DEADPIXEL за 1–2 секунди
+  вирішує: антивірус, пошук і OneDrive — тиша; ШІ-агенти, редактори і ви самі — попередження; скрипт встановлення
+  пакета, утиліта запуску шкідливого коду чи невідома програма з папки користувача — заморожування. Вікно тривоги
+  з кнопками «Завершити», «Розморозити», «Перевірити Defender'ом», «Заборонити мережу», «У винятки». Резидентної
+  служби немає. Перевірка в аудиті й розділ у «Налаштуваннях» (перевірка тривоги, журнал, винятки, лише попереджати).
+  *Bait files for password stealers: fake seed phrase, passwords and API keys; Windows logs what opens them and
+  DEADPIXEL warns or freezes the process within 1–2 seconds, sparing the antivirus, agents and editors.*
 - **Видалення DEADPIXEL** — «Налаштування → Видалити DEADPIXEL…». Portable-версія прибирає за собою автозапуск,
   ярлики й розклад аудиту (разом із папкою в Планувальнику) і перепитує про зібрані дані; встановлена — запускає
   деінсталятор. Те саме тихо: `DeadPixel.exe --remove-traces`.

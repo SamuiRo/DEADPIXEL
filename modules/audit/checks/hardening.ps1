@@ -153,5 +153,54 @@ function Get-AsrState {
             Cons = @((T 'Перестануть працювати .vbs/.js скрипти, зокрема вбудований slmgr.vbs (керування активацією Windows) і скрипти деяких старих інсталяторів - на час їх запуску рецепт можна відкотити' '.vbs/.js scripts stop working, including the built-in slmgr.vbs (Windows activation management) and scripts of some old installers - revert the recipe while you run them'))
             Fix = @{ Recipe = 'script-host-off' }
         }
+        @{
+            Id = 'honeyfiles'; Title = (T 'Файли-пастки для викрадачів паролів' 'Bait files for password stealers')
+            Test = {
+                $baits = @(Get-HoneyBaits)
+                if (-not $baits) { return Issue info (T 'вимкнено' 'off') (T 'Якщо викрадач паролів обійде антивірус, ви про це не дізнаєтесь. Пастки - фальшиві паролі й seed-фраза - дають сигнал саме в цю мить.' 'If a password stealer gets past the antivirus, you will not find out. Baits - fake passwords and a seed phrase - give a signal right at that moment.') }
+                $ev = @(); $problems = @()
+                # Лише наявність і розмір: вміст пастки не читаємо, інакше аудит сам викликав би тривогу
+                foreach ($b in $baits) {
+                    if (Test-Path -LiteralPath $b.Path) { $ev += "✓ $($b.Path)" } else { $ev += "⚠ $($b.Path) - " + (T 'немає' 'missing'); $problems += $b.Path }
+                }
+                $task = Get-ScheduledTask -TaskPath '\DEADPIXEL\' -TaskName 'DEADPIXEL Honeyfiles' -ErrorAction SilentlyContinue
+                $exe = if ($task) { @($task.Actions)[0].Execute }
+                if (-not $task) { $problems += (T 'немає завдання реакції на тривогу' 'the alert task is missing') }
+                elseif (-not (Test-Path -LiteralPath $exe)) { $problems += (T 'завдання веде на неіснуючий DeadPixel.exe (програму перенесли?)' 'the task points to a missing DeadPixel.exe (was the program moved?)') }
+                if ($problems) { return Issue medium (T 'не працює' 'not working') ((T 'Пастки увімкнено, але тривога не спрацює: ' 'The baits are on, but the alert will not fire: ') + ($problems -join '; ') + (T '. Застосуйте рецепт ще раз.' '. Apply the recipe again.')) $ev }
+
+                # Тривоги за 30 днів з журналу (TSV: час, рівень, заморожено, PID, програма, пастка, причина)
+                $log = Join-Path (Split-Path (Get-DataDir)) 'honey\alerts.log'
+                $alerts = @()
+                if (Test-Path -LiteralPath $log) {
+                    foreach ($l in Get-Content -LiteralPath $log -Encoding UTF8) {
+                        $f = $l -split "`t"
+                        $d = [datetime]::MinValue
+                        if ($f.Count -lt 7 -or $f[1] -eq 'ignore' -or -not [datetime]::TryParse($f[0], [ref]$d) -or $d -lt (Get-Date).AddDays(-30)) { continue }
+                        $alerts += [pscustomobject]@{ Time = $d; Level = $f[1]; Frozen = $f[2] -eq '1'; Path = $f[4]; Bait = $f[5]; Reason = $f[6] }
+                    }
+                }
+                if (-not $alerts) { return Ok ((T 'увімкнено, пасток: ' 'on, baits: ') + $baits.Count) (T 'Тривог за 30 днів не було.' 'No alerts in 30 days.') $ev }
+                $rows = @($alerts | Sort-Object Time -Descending | Select-Object -First 20 | ForEach-Object {
+                    $_.Time.ToString('dd.MM HH:mm') + ' ' + $(if ($_.Level -eq 'freeze') { '⚠' } else { '·' }) + " $($_.Path) → $(Split-Path $_.Bait -Leaf)" + $(if ($_.Frozen) { T ' (заморожено)' ' (frozen)' }) + " - $($_.Reason)"
+                })
+                $sus = @($alerts | Where-Object Level -eq 'freeze')
+                $files = @($sus | ForEach-Object Path | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Sort-Object -Unique)
+                if ($sus) { return Issue high (T "підозрілих звернень: $($sus.Count)" "suspicious accesses: $($sus.Count)") (T 'Програма, якій нема чого робити з паролями, відкривала пастки. Перевірте її Defender''ом і повним скануванням, а якщо не знаєте, що це, - змініть паролі (пошта, банки, гаманці).' 'A program with no business with passwords opened the baits. Scan it with Defender and run a full scan, and if you do not know what it is, change your passwords (email, banks, wallets).') $rows $files }
+                Issue low (T "попереджень: $($alerts.Count)" "warnings: $($alerts.Count)") (T 'Пастки відкривали програми, які зазвичай не шкідливі (агент, редактор, Провідник або ви самі). Якщо ви цього не робили - перевірте, що саме читав агент перед цим.' 'The baits were opened by programs that are usually harmless (an agent, an editor, Explorer or you). If you did not do it, check what the agent read just before.') $rows
+            }
+            Explain = (T 'Рецепт кладе фальшиві seed-фразу, паролі й ключі API туди, де їх шукають викрадачі паролів (Робочий стіл, Документи), але не в проєкти. Windows записує, хто їх відкрив, і DEADPIXEL за 1-2 секунди вирішує: антивірус і пошук - тиша; агент, редактор чи ви самі - попередження; невідома програма або скрипт встановлення пакета - заморожування. Постійно запущеної служби немає.' 'The recipe puts a fake seed phrase, passwords and API keys where password stealers look for them (Desktop, Documents), but not in projects. Windows records what opened them, and within 1-2 seconds DEADPIXEL decides: the antivirus and search - silence; an agent, an editor or you - a warning; an unknown program or a package install script - freezing. There is no always-running service.')
+            Pros = @(
+                (T 'Сигнал, коли викрадач уже обійшов антивірус - саме те, чого антивірус не вміє' 'A signal when a stealer has already got past the antivirus - exactly what the antivirus cannot do'),
+                (T 'Ловить заражені пакети npm/PyPI, які шукають ключі на диску' 'Catches infected npm/PyPI packages that search the disk for keys'),
+                (T 'Не навантажує ПК: стежить сама Windows' 'No load on the PC: Windows itself does the watching')
+            )
+            Cons = @(
+                (T 'Спрацьовує після того, як програма почала читати файли: справжні паролі з браузера вона могла взяти раніше' 'It fires after the program has started reading files: it may already have taken real browser passwords'),
+                (T 'Викрадач, що бере лише бази браузерів і гаманців, пасток не зачепить' 'A stealer that takes only browser and wallet databases will not touch the baits'),
+                (T 'Якщо Робочий стіл і Документи в OneDrive, пастки синхронізуються в хмару' 'If the Desktop and Documents are in OneDrive, the baits sync to the cloud')
+            )
+            Fix = @{ Recipe = 'honeyfiles' }
+        }
     )
 }

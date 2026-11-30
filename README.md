@@ -51,6 +51,9 @@ not looked at yet. The icon menu: "Open dashboard", "System audit…", "PC setup
    quarantine, from where it can be restored ("Quarantine…").
 5. "Schedule…" turns on an automatic scan every few days; the tray notifies only about new serious findings.
 
+**Setting baits for password stealers** — "PC setup" → "Bait files for password stealers" → "Apply", then
+"Settings" → "Bait files" → "Test the alert". Details are in "Bait files" below.
+
 **Setting up a new PC or hardening one** — "PC setup" → a profile ("New PC", "Security", "Stability", "Crash
 diagnostics") → "Check" shows what differs from the recommendation → "Apply". Old values are saved and "Revert"
 restores exactly those. Read the cons in the hints before applying: some protection (Memory Integrity, ASR rules)
@@ -84,7 +87,8 @@ context menu, installed-program entries, folders with no program, old drivers in
 
 Five more areas cover what the antivirus alone does not:
 - **Hardening** — attack surface reduction (ASR) rules, Defender network protection, ransomware protection for folders,
-  antivirus exclusions, full scan age, Windows Script Host. Recipes: `asr-rules`, `network-protection`, `script-host-off`.
+  antivirus exclusions, full scan age, Windows Script Host, bait files. Recipes: `asr-rules`, `network-protection`,
+  `script-host-off`, `honeyfiles`.
 - **Passwords and secrets** — what a password stealer would take from the PC: passwords and cards saved in browsers
   (Chromium and Firefox; only site addresses and counts are read, databases are opened read-only with the built-in
   `winsqlite3.dll`), browser extensions with access to all sites, tokens in plain-text files (`.aws\credentials`,
@@ -105,6 +109,33 @@ Five more areas cover what the antivirus alone does not:
   has a narrow allowance for them: a per-user COM entry, a single file outside Windows and Program Files, a folder inside
   a program's AppData folder. The area also covers programs that rent the PC out as a proxy node and traffic
   forwarding through the PC.
+
+**Bait files** (the `honeyfiles` recipe; the "Bait files for password stealers" check in the "Hardening" area).
+The antivirus looks for known malware; a bait catches behavior: a program rummaging around for passwords.
+- **What is placed.** A hidden `seed phrase.txt` on the Desktop, `passwords.txt` and `Backup\.env` in Documents: a
+  fake but plausible seed phrase, passwords and API keys, different on every PC. Baits are not placed in projects, so
+  agents and editors do not touch them. An existing file with the same name is never overwritten.
+- **Who watches.** Windows itself: the baits carry an NTFS audit mark (content reads only), and every access goes to the
+  Security log (event 4663) with the program name. The scheduled task `\DEADPIXEL\DEADPIXEL Honeyfiles`, running as
+  you (not SYSTEM), starts `DeadPixel.exe --honey` on that event, usually within 1–2 seconds. There is no resident
+  service and no load on the PC.
+- **How it decides.** The antivirus, Windows Search, OneDrive, the kernel and programs on the exceptions list — silence
+  (only a log line). AI agents and editors (Claude, Codex, VS Code, Cursor, Antigravity…) with their tools (rg, git,
+  node, shells), Explorer, a file you opened with a double-click, and programs from system folders — a warning.
+  A package install script (npm, pnpm, yarn, bun, pip — even when an agent ran it), utilities used to launch malicious
+  code (mshta, wscript, rundll32…) and a program from a user folder that no agent started — freezing.
+- **The alert window** shows the program, its path, signature, what started it, which bait was opened and why it was
+  judged that way. Buttons: "End process", "Unfreeze", "Scan with Defender", "Block network…" (a firewall rule, UAC),
+  "This is fine — add exception".
+- **Settings → Bait files:** state and the number of alerts in 30 days, "Freeze suspicious programs" (turn it off to
+  only warn), "Test the alert" (Notepad opens a bait — a warning should appear), "Alert log" (`data\honey\alerts.log`),
+  "Exceptions…" (`data\honey\allow.txt`, full exe paths).
+- **Limits.** The alert comes once the program has started reading files: it may already have taken real browser
+  passwords, so change your passwords after an alert. A stealer that takes only browser and wallet databases will not
+  touch the baits. If the Desktop and Documents are in OneDrive, the baits sync to the cloud. Do not open the baits
+  yourself.
+- **Revert** deletes the baits (only its own — matched by size from the manifest), the task, and turns off "success"
+  auditing for the file system. Removing DEADPIXEL removes the baits and the task.
 
 **Linux** — `linux/audit.sh`: the same approach as a single dependency-free file (updates, SSH, firewall, ports, accounts,
 kernel parameters, autostart, tokens, npm and AI agents). Read-only: `./audit.sh`, `sudo ./audit.sh` (more complete),
@@ -178,8 +209,8 @@ A **profile** is a set of recipes for a broader goal plus steps that cannot be a
 | `diagnostics` | crash diagnostics | `event-logs`, `diag-tools` |
 
 Recipes outside profiles: `secure-boot` (a step-by-step scenario for turning it on in BIOS), `script-host-off`
-(turn off Windows Script Host), `app-updates` (program updates via winget). The full list with descriptions:
-`Setup.cmd -List`.
+(turn off Windows Script Host), `honeyfiles` (bait files, see above), `app-updates` (program updates via winget).
+The full list with descriptions: `Setup.cmd -List`.
 
 A **scenario** is a step-by-step guide in a recipe tab ("Enable ping", "ASPM in BIOS"): manual actions, commands with a ▶
 button, "if the previous command succeeded / failed" conditions, parameters, restarts.
@@ -305,14 +336,15 @@ Every commit to `master` and every GitHub PR is also built and script syntax is 
 `--show` opens the panel, `--settings` the settings, `--page=Диски` a specific tab (the internal tab key; with the English UI the caption works too: `--page=Disks`).
 `--shortcuts` creates shortcuts on the desktop and in the Start menu.
 `--remove-traces` silently removes traces outside the program folder (autostart, shortcuts, audit schedule).
-Internal (launched by the app itself with UAC): `--analyze <dump>`, `--smart`, `--copydumps <dir>`.
+Internal (launched by the app itself with UAC): `--analyze <dump>`, `--smart`, `--copydumps <dir>`;
+`--honey <bait> <program> <PID>` — the bait-file alert handler (started by the scheduled task).
 
 ## Uninstalling
 
 - **Installer** — Windows "Apps" or "Settings → Remove DEADPIXEL…": the uninstaller removes the program, autostart,
   shortcuts and the audit schedule, and asks about collected data.
-- **Portable** — "Settings → Remove DEADPIXEL…" (or `DeadPixel.exe --remove-traces`): removes autostart, shortcuts
-  and the scheduled task and asks about data; after that only the program folder is left to delete.
+- **Portable** — "Settings → Remove DEADPIXEL…" (or `DeadPixel.exe --remove-traces`): removes autostart, shortcuts,
+  the scheduled tasks and the bait files and asks about data; after that only the program folder is left to delete.
 - Entries of another DEADPIXEL copy (in a different folder) are left alone. Changes made by Setup recipes are Windows
   settings and stay: revert them in "PC setup" before uninstalling if you want to.
 - The quarantine goes with the data: if it holds something you may still need, restore it first.
