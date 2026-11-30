@@ -172,10 +172,14 @@ $OnOff = @{ 0 = (T 'вимкнено' 'off'); 1 = (T 'увімкнено' 'on') 
            Hint = (T 'Windows записуватиме в журнал безпеки звернення до файлів, на яких стоїть позначка аудиту. Позначка є лише на пастках, тож журнал не розростається і ПК не навантажується. Стан видно лише з правами адміністратора.' 'Windows will log access to files that carry an audit mark. Only the baits carry it, so the log does not grow and the PC is not loaded. The state is visible only with administrator rights.')
            Get = {
                if (-not (Test-Admin)) { throw (T 'видно лише з правами адміністратора' 'visible only with administrator rights') }
-               $row = @(auditpol /get /subcategory:$HoneyAuditGuid /r | ConvertFrom-Csv)[0]
-               if ($LASTEXITCODE -ne 0 -or -not $row) { throw 'auditpol' }
-               # Останній стовпець - числове значення (1 успіх, 2 відмова, 3 обидва): назви стовпців і значень локалізовані
-               $v = [int](@($row.PSObject.Properties)[-1].Value)
+               # Текст стану в auditpol /get локалізований; у резервній копії політики він ще й числом (1 успіх, 2 відмова, 3 обидва)
+               $tmp = Join-Path $env:TEMP ('dp-auditpol-' + [guid]::NewGuid().ToString('N') + '.csv')
+               try {
+                   auditpol /backup /file:$tmp | Out-Null
+                   if ($LASTEXITCODE -ne 0) { throw "auditpol $LASTEXITCODE" }
+                   $row = Import-Csv -LiteralPath $tmp | Where-Object { $_.'Subcategory GUID' -eq $HoneyAuditGuid } | Select-Object -First 1
+               } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+               $v = if ($row) { [int]$row.'Setting Value' } else { 0 }
                if ($v -band 1) { 1 } else { 0 }
            }
            Set = {
