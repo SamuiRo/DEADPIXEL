@@ -74,6 +74,11 @@
   деінсталятор. Те саме тихо: `DeadPixel.exe --remove-traces`.
   *Removing DEADPIXEL from Settings: the portable version cleans up its autostart, shortcuts and audit schedule;
   the installed one starts the uninstaller.*
+- «Чорна скринька» пише ще п'ять колонок, щоб відрізнити збій відеокарти від проблем шини чи живлення:
+  `pcie_errors` і `pcie_recovery` — лічильники помилок шини PCIe і перетренувань лінку з NVIDIA (раз на хвилину),
+  `mb_12v`, `cpu_vcore`, `cpu_vsoc` — напруги материнської плати з LibreHardwareMonitor, якщо він запущений.
+  Стан лічильників PCIe видно в «Системі». *The black box records PCIe error and link-retrain counters (NVIDIA)
+  and motherboard +12V, CPU Vcore and SoC voltages from LibreHardwareMonitor.*
 
 ### Змінено
 - Вимкнення розкладу аудиту прибирає й порожню папку `\DEADPIXEL` у Планувальнику завдань; у portable-архів

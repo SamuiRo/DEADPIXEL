@@ -22,6 +22,10 @@ namespace DeadPixel
         // CPU / система
         public double CpuPct = double.NaN, CpuMaxCore = double.NaN, CpuMhz = double.NaN, CpuTemp = double.NaN, RamPct = double.NaN;
         public double RamUsedGb = double.NaN, RamTotalGb = double.NaN;
+        // Шина PCIe (nvidia-smi pci -gErrCnt): лічильники накопичуються з завантаження
+        public double PcieErr = double.NaN, PcieRecov = double.NaN;
+        // Напруги з LibreHardwareMonitor (материнська плата): лінія +12V, ядро CPU, SoC
+        public double V12 = double.NaN, VCore = double.NaN, VSoc = double.NaN;
     }
 
     class ProcEvent
@@ -36,7 +40,7 @@ namespace DeadPixel
     class Sampler
     {
         public const int MaxSamples = 600;
-        public const string Header = "time,foreground,gpu_temp,gpu_power_w,gpu_clock,gpu_memclock,pstate,pcie_gen,gpu_util,vram_mb,gpu_fan,gpu_reasons,cpu_pct,cpu_max_core,cpu_mhz,cpu_temp,ram_pct";
+        public const string Header = "time,foreground,gpu_temp,gpu_power_w,gpu_clock,gpu_memclock,pstate,pcie_gen,gpu_util,vram_mb,gpu_fan,gpu_reasons,cpu_pct,cpu_max_core,cpu_mhz,cpu_temp,ram_pct,pcie_errors,pcie_recovery,mb_12v,cpu_vcore,cpu_vsoc";
         // Старі драйвери (до ~R530) знають поле лише як clocks_throttle_reasons.active
         string GpuQuery = "temperature.gpu,power.draw,clocks.gr,clocks.mem,pstate,pcie.link.gen.current,utilization.gpu,memory.used,fan.speed,clocks_event_reasons.active";
 
@@ -66,6 +70,7 @@ namespace DeadPixel
             Cleanup();
             new Thread(SmiLoop) { IsBackground = true, Name = "nvidia-smi" }.Start();
             new Thread(SampleLoop) { IsBackground = true, Name = "sampler" }.Start();
+            new Thread(PcieLoop) { IsBackground = true, Name = "pcie-errors" }.Start();
         }
 
         public void Stop()
@@ -137,6 +142,54 @@ namespace DeadPixel
 
         public void IntervalChanged() { KillSmi(); } // SmiLoop перезапуститься з новим інтервалом
 
+        // ---------------------------------------------------------- помилки шини PCIe
+        // Раз на хвилину: сума лічильників помилок (replay, NAK, bad TLP/DLLP, LCRC, помилки ліній…)
+        // і окремо L0_TO_RECOVERY — скільки разів лінк перетреновувався. Ріст перед крашем = проблема шини.
+        volatile string pcieCells; // "errors,recovery"
+        public volatile string PcieStatus = L.T("ще не зчитано", "not read yet");
+
+        void PcieLoop()
+        {
+            Thread.Sleep(10000); // не заважаємо запуску
+            int failures = 0;
+            while (!stopping)
+            {
+                try
+                {
+                    double err, recov;
+                    if (ParseErrCnt(RunOnce("nvidia-smi", "pci -gErrCnt"), out err, out recov))
+                    {
+                        pcieCells = err.ToString(CultureInfo.InvariantCulture) + "," + recov.ToString(CultureInfo.InvariantCulture);
+                        PcieStatus = L.T("помилок: ", "errors: ") + err + L.T(", перетренувань лінку: ", ", link retrains: ") + recov;
+                        failures = 0;
+                    }
+                    else { pcieCells = null; failures++; PcieStatus = L.T("драйвер не віддає лічильники PCIe", "the driver does not report PCIe counters"); }
+                }
+                catch { pcieCells = null; failures++; PcieStatus = L.T("nvidia-smi недоступний", "nvidia-smi unavailable"); }
+                // Без NVIDIA або зі старим драйвером не смикаємо nvidia-smi щохвилини
+                Thread.Sleep(failures >= 3 ? 600000 : 60000);
+            }
+        }
+
+        public static bool ParseErrCnt(string text, out double errors, out double recovery)
+        {
+            errors = 0; recovery = double.NaN;
+            bool any = false;
+            foreach (var raw in (text ?? "").Split('\n'))
+            {
+                int i = raw.IndexOf(':');
+                if (i <= 0) continue;
+                var key = raw.Substring(0, i).Trim().ToUpperInvariant();
+                long v;
+                if (!long.TryParse(raw.Substring(i + 1).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out v)) continue;
+                if (key == "L0_TO_RECOVERY_COUNTER") { recovery = v; any = true; }
+                else if (key == "REPLAY_ROLLOVER_COUNTER") continue; // уже враховано в REPLAY_COUNTER
+                else if (key.EndsWith("_COUNTER") || key.EndsWith("_ERROR") || key.EndsWith("_ERRORS") || key.StartsWith("NAKS_")
+                         || key == "BAD_TLP" || key == "BAD_DLLP" || key == "UNSUPPORTED_REQ" || key.StartsWith("LANE")) { errors += v; any = true; }
+            }
+            return any;
+        }
+
         // ---------------------------------------------------------- основний цикл
         void SampleLoop()
         {
@@ -196,6 +249,9 @@ namespace DeadPixel
                 s.CpuMaxCore = Clamp(max);
             }
             s.CpuTemp = CpuTemp.Read();
+            s.V12 = CpuTemp.V12; s.VCore = CpuTemp.VCore; s.VSoc = CpuTemp.VSoc;
+            var pc = pcieCells;
+            if (pc != null) { var pp = pc.Split(','); s.PcieErr = P(pp[0]); s.PcieRecov = P(pp[1]); }
             var mem = new Native.MEMORYSTATUSEX();
             if (Native.GlobalMemoryStatusEx(mem))
             {
@@ -226,10 +282,12 @@ namespace DeadPixel
                 if (fs != null) fs.Dispose();
                 var path = Path.Combine(Program.DataDir, "blackbox-" + date + ".csv");
                 bool isNew = !File.Exists(path);
+                // Файл дня почато старою версією з іншим набором колонок: дописуємо новий заголовок, щоб колонки читались правильно
+                bool oldHeader = !isNew && FirstLine(path) != Header;
                 // WriteThrough — щоб рядки гарантовано були на диску навіть при BSOD
                 fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, 4096, FileOptions.WriteThrough);
                 fsDate = date;
-                if (isNew) WriteRaw(Header + "\r\n");
+                if (isNew || oldHeader) WriteRaw(Header + "\r\n");
                 Cleanup();
             }
             var line = string.Join(",", new[]
@@ -237,9 +295,20 @@ namespace DeadPixel
                 s.Time.ToString("yyyy-MM-dd HH:mm:ss"), s.Fg.Replace(",", " "),
                 N(s.GpuTemp, "0"), N(s.GpuPower, "0.0"), N(s.GpuClock, "0"), N(s.MemClock, "0"), s.PState, s.PcieGen,
                 N(s.GpuUtil, "0"), N(s.VramMb, "0"), N(s.Fan, "0"), s.Reasons,
-                N(s.CpuPct, "0"), N(s.CpuMaxCore, "0"), N(s.CpuMhz, "0"), N(s.CpuTemp, "0.0"), N(s.RamPct, "0")
+                N(s.CpuPct, "0"), N(s.CpuMaxCore, "0"), N(s.CpuMhz, "0"), N(s.CpuTemp, "0.0"), N(s.RamPct, "0"),
+                N(s.PcieErr, "0"), N(s.PcieRecov, "0"), N(s.V12, "0.000"), N(s.VCore, "0.000"), N(s.VSoc, "0.000")
             });
             WriteRaw(line + "\r\n");
+        }
+
+        static string FirstLine(string path)
+        {
+            try
+            {
+                using (var sr = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
+                    return sr.ReadLine();
+            }
+            catch { return null; }
         }
 
         void WriteRaw(string text)
@@ -402,6 +471,7 @@ namespace DeadPixel
                 PcieGen = c[7], GpuUtil = P(c[8]), VramMb = P(c[9]), Fan = P(c[10]), Reasons = c[11]
             };
             if (c.Length >= 17) { s.CpuPct = P(c[12]); s.CpuMaxCore = P(c[13]); s.CpuMhz = P(c[14]); s.CpuTemp = P(c[15]); s.RamPct = P(c[16]); }
+            if (c.Length >= 22) { s.PcieErr = P(c[17]); s.PcieRecov = P(c[18]); s.V12 = P(c[19]); s.VCore = P(c[20]); s.VSoc = P(c[21]); }
             return s;
         }
         public static string DecodeReasons(string hex)
@@ -430,9 +500,11 @@ namespace DeadPixel
         }
     }
 
-    // Температура CPU: Windows не віддає її без драйвера, тому беремо з LibreHardwareMonitor / OpenHardwareMonitor, якщо запущені
+    // Температура CPU: Windows не віддає її без драйвера, тому беремо з LibreHardwareMonitor / OpenHardwareMonitor, якщо запущені.
+    // Тим самим запитом — напруги материнської плати (+12V, Vcore, SoC): просадка перед крашем вказує на живлення.
     class CpuTempSource
     {
+        public double V12 = double.NaN, VCore = double.NaN, VSoc = double.NaN;
         string ns;
         DateTime nextProbe = DateTime.MinValue;
         public volatile string Status = L.T("не знайдено — запустіть LibreHardwareMonitor", "not found — start LibreHardwareMonitor");
@@ -441,37 +513,51 @@ namespace DeadPixel
         {
             if (ns == null)
             {
+                V12 = VCore = VSoc = double.NaN;
                 if (DateTime.Now < nextProbe) return double.NaN;
                 nextProbe = DateTime.Now.AddSeconds(60);
                 foreach (var cand in new[] { @"root\LibreHardwareMonitor", @"root\OpenHardwareMonitor" })
                 {
                     var v = Query(cand);
-                    if (!double.IsNaN(v)) { ns = cand; Status = L.T("з ", "from ") + cand.Substring(5); return v; }
+                    if (!double.IsNaN(v) || !double.IsNaN(V12)) { ns = cand; Status = L.T("з ", "from ") + cand.Substring(5); return v; }
                 }
                 return double.NaN;
             }
             var r = Query(ns);
-            if (double.IsNaN(r)) { ns = null; Status = L.T("джерело зникло — LibreHardwareMonitor закрито?", "source lost — was LibreHardwareMonitor closed?"); }
+            if (double.IsNaN(r) && double.IsNaN(V12)) { ns = null; Status = L.T("джерело зникло — LibreHardwareMonitor закрито?", "source lost — was LibreHardwareMonitor closed?"); }
             return r;
         }
 
-        static double Query(string scope)
+        double Query(string scope)
         {
+            double v12 = double.NaN, vcore = double.NaN, vsoc = double.NaN;
             try
             {
                 double best = double.NaN; int bestRank = -1;
-                using (var s = new ManagementObjectSearcher(scope, "SELECT Name,Identifier,Value FROM Sensor WHERE SensorType='Temperature'"))
+                using (var s = new ManagementObjectSearcher(scope, "SELECT Name,Identifier,Value,SensorType FROM Sensor WHERE SensorType='Temperature' OR SensorType='Voltage'"))
                     foreach (ManagementObject o in s.Get())
                     {
                         var id = (o["Identifier"] as string ?? "").ToLowerInvariant();
-                        if (!id.Contains("cpu")) continue;
                         var name = (o["Name"] as string ?? "").ToLowerInvariant();
+                        if ((o["SensorType"] as string) == "Voltage")
+                        {
+                            // Лише сенсори материнської плати (SuperIO: /lpc/…), а не GPU чи пам'яті
+                            if (!id.Contains("/lpc/")) continue;
+                            double val = Convert.ToDouble(o["Value"]);
+                            if (val <= 0) continue;
+                            if (name.Contains("12v")) v12 = val;
+                            else if (name == "vcore" || name.Contains("cpu core")) vcore = val;
+                            else if (name.Contains("soc")) vsoc = val;
+                            continue;
+                        }
+                        if (!id.Contains("cpu")) continue;
                         int rank = name.Contains("tctl") || name.Contains("package") ? 3 : name.Contains("tdie") ? 2 : name.Contains("core") ? 1 : 0;
                         if (rank > bestRank) { bestRank = rank; best = Convert.ToDouble(o["Value"]); }
                     }
+                V12 = v12; VCore = vcore; VSoc = vsoc;
                 return best;
             }
-            catch { return double.NaN; }
+            catch { V12 = VCore = VSoc = double.NaN; return double.NaN; }
         }
     }
 

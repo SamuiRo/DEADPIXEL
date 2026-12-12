@@ -62,6 +62,7 @@ namespace DeadPixel
                     if (name.Contains("NVIDIA") && age > 90) tips.Add(string.Format(L.T("Драйвер NVIDIA старий ({0} днів). Оновіть до останнього з чистою інсталяцією (краще DDU → інсталятор).", "The NVIDIA driver is old ({0} days). Update to the latest with a clean install (preferably DDU → installer)."), age));
                     if (!name.Contains("NVIDIA") && !hasDisplay) tips.Add(string.Format(L.T("Вбудована графіка ({0}) увімкнена, але без монітора. Для тесту вимкніть iGPU у BIOS — гібридна конфігурація іноді провокує TDR.", "Integrated graphics ({0}) is enabled but has no display. For a test, disable the iGPU in BIOS — a hybrid setup sometimes provokes TDRs."), name));
                 }
+                sb.AppendLine(L.T("  Шина PCIe (NVIDIA): ", "  PCIe bus (NVIDIA): ") + app.Sampler.PcieStatus);
 
                 sb.AppendLine();
                 sb.AppendLine(L.T("Диски:", "Disks:"));
