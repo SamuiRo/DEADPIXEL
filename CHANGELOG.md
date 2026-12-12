@@ -89,6 +89,11 @@
   *Quarantine accepts threat traces: a per-user COM entry, a single file outside Windows and Program Files, a folder
   inside a program's AppData folder.*
 
+### Виправлено
+- Температура CPU знову підхоплюється з LibreHardwareMonitor 0.9.6 і новіших: вони прибрали WMI, тож DEADPIXEL
+  читає їхній вебсервер (`Options → Remote Web Server → Run`, лише з цього ПК). *CPU temperature works again with
+  LibreHardwareMonitor 0.9.6+, which dropped WMI: DEADPIXEL reads its local web server instead.*
+
 ## [1.0.0] - 2026-10-27
 
 Аудит безпеки й стану системи з карантином для хвостів програм і англійська мова інтерфейсу.

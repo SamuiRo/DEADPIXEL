@@ -507,7 +507,7 @@ namespace DeadPixel
         public double V12 = double.NaN, VCore = double.NaN, VSoc = double.NaN;
         string ns;
         DateTime nextProbe = DateTime.MinValue;
-        public volatile string Status = L.T("не знайдено — запустіть LibreHardwareMonitor", "not found — start LibreHardwareMonitor");
+        public volatile string Status = L.T("шукаю LibreHardwareMonitor…", "looking for LibreHardwareMonitor…");
 
         public double Read()
         {
@@ -516,11 +516,19 @@ namespace DeadPixel
                 V12 = VCore = VSoc = double.NaN;
                 if (DateTime.Now < nextProbe) return double.NaN;
                 nextProbe = DateTime.Now.AddSeconds(60);
-                foreach (var cand in new[] { @"root\LibreHardwareMonitor", @"root\OpenHardwareMonitor" })
+                foreach (var cand in new[] { @"root\LibreHardwareMonitor", @"root\OpenHardwareMonitor", WebSource })
                 {
                     var v = Query(cand);
-                    if (!double.IsNaN(v) || !double.IsNaN(V12)) { ns = cand; Status = L.T("з ", "from ") + cand.Substring(5); return v; }
+                    if (!double.IsNaN(v) || !double.IsNaN(V12))
+                    {
+                        ns = cand;
+                        Status = cand == WebSource ? L.T("з вебсервера LibreHardwareMonitor (порт 8085)", "from the LibreHardwareMonitor web server (port 8085)")
+                                                   : L.T("з ", "from ") + cand.Substring(5);
+                        return v;
+                    }
                 }
+                Status = L.T("не знайдено — запустіть LibreHardwareMonitor від адміністратора й увімкніть Options → Remote Web Server → Run",
+                             "not found — run LibreHardwareMonitor as administrator and turn on Options → Remote Web Server → Run");
                 return double.NaN;
             }
             var r = Query(ns);
@@ -528,8 +536,12 @@ namespace DeadPixel
             return r;
         }
 
+        // LibreHardwareMonitor 0.9.6+ більше не має WMI: дані лише з його вебсервера, дивимось тільки на цей комп'ютер
+        const string WebSource = "http://127.0.0.1:8085/data.json";
+
         double Query(string scope)
         {
+            if (scope == WebSource) return QueryWeb();
             double v12 = double.NaN, vcore = double.NaN, vsoc = double.NaN;
             try
             {
@@ -543,21 +555,94 @@ namespace DeadPixel
                         {
                             // Лише сенсори материнської плати (SuperIO: /lpc/…), а не GPU чи пам'яті
                             if (!id.Contains("/lpc/")) continue;
-                            double val = Convert.ToDouble(o["Value"]);
-                            if (val <= 0) continue;
-                            if (name.Contains("12v")) v12 = val;
-                            else if (name == "vcore" || name.Contains("cpu core")) vcore = val;
-                            else if (name.Contains("soc")) vsoc = val;
+                            Voltage(name, Convert.ToDouble(o["Value"]), ref v12, ref vcore, ref vsoc);
                             continue;
                         }
                         if (!id.Contains("cpu")) continue;
-                        int rank = name.Contains("tctl") || name.Contains("package") ? 3 : name.Contains("tdie") ? 2 : name.Contains("core") ? 1 : 0;
+                        int rank = TempRank(name);
                         if (rank > bestRank) { bestRank = rank; best = Convert.ToDouble(o["Value"]); }
                     }
                 V12 = v12; VCore = vcore; VSoc = vsoc;
                 return best;
             }
             catch { V12 = VCore = VSoc = double.NaN; return double.NaN; }
+        }
+
+        static int TempRank(string name)
+        {
+            return name.Contains("tctl") || name.Contains("package") ? 3 : name.Contains("tdie") ? 2 : name.Contains("core") ? 1 : 0;
+        }
+
+        static void Voltage(string name, double val, ref double v12, ref double vcore, ref double vsoc)
+        {
+            if (double.IsNaN(val) || val <= 0) return;
+            if (name.Contains("12v")) v12 = val;
+            else if (name == "vcore" || name.Contains("cpu core")) vcore = val;
+            else if (name.Contains("soc")) vsoc = val;
+        }
+
+        // Дерево data.json: вузли { Text, ImageURL, Value: "12.096 V", Children: [...] }.
+        // Тип заліза — з іконки вузла (cpu / mainboard), група сенсорів — з назви батьківського вузла (Voltages / Temperatures).
+        double QueryWeb()
+        {
+            V12 = VCore = VSoc = double.NaN;
+            try
+            {
+                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(WebSource);
+                req.Timeout = 800; req.ReadWriteTimeout = 800; req.Proxy = null;
+                string json;
+                using (var resp = req.GetResponse())
+                using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) json = sr.ReadToEnd();
+                var root = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }.DeserializeObject(json) as Dictionary<string, object>;
+                if (root == null) return double.NaN;
+                double best = double.NaN, v12 = double.NaN, vcore = double.NaN, vsoc = double.NaN; int bestRank = -1;
+                Walk(root, "", "", ref best, ref bestRank, ref v12, ref vcore, ref vsoc);
+                V12 = v12; VCore = vcore; VSoc = vsoc;
+                return best;
+            }
+            catch { return double.NaN; }
+        }
+
+        static void Walk(Dictionary<string, object> node, string hw, string group, ref double best, ref int bestRank, ref double v12, ref double vcore, ref double vsoc)
+        {
+            var text = (node.ContainsKey("Text") ? node["Text"] as string : null) ?? "";
+            var img = ((node.ContainsKey("ImageURL") ? node["ImageURL"] as string : null) ?? "").ToLowerInvariant();
+            var kids = node.ContainsKey("Children") ? node["Children"] as object[] : null;
+            if (kids != null && kids.Length > 0)
+            {
+                if (img.Contains("cpu")) hw = "cpu";
+                else if (img.Contains("mainboard")) hw = "mb";
+                else if (img.Contains("nvidia") || img.Contains("ati") || img.Contains("intel") || img.Contains("ram") || img.Contains("hdd") || img.Contains("nic")) hw = "other";
+                foreach (var k in kids)
+                {
+                    var d = k as Dictionary<string, object>;
+                    if (d != null) Walk(d, hw, text.ToLowerInvariant(), ref best, ref bestRank, ref v12, ref vcore, ref vsoc);
+                }
+                return;
+            }
+            var val = WebValue(node.ContainsKey("Value") ? node["Value"] as string : null);
+            var name = text.ToLowerInvariant();
+            if (hw == "mb" && group == "voltages") Voltage(name, val, ref v12, ref vcore, ref vsoc);
+            else if (hw == "cpu" && group == "temperatures" && !double.IsNaN(val))
+            {
+                int rank = TempRank(name);
+                if (rank > bestRank) { bestRank = rank; best = val; }
+            }
+        }
+
+        // "12,096 V" / "45.5 °C" → число (десятковий знак залежить від мови системи)
+        static double WebValue(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return double.NaN;
+            var sb = new StringBuilder();
+            foreach (var ch in s.Trim())
+            {
+                if (char.IsDigit(ch) || ch == '-') sb.Append(ch);
+                else if (ch == ',' || ch == '.') sb.Append('.');
+                else break;
+            }
+            double d;
+            return double.TryParse(sb.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out d) ? d : double.NaN;
         }
     }
 

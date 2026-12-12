@@ -305,8 +305,8 @@ namespace DeadPixel
 
             Heading(t, L.T("Температура CPU", "CPU temperature"));
             var info = new Label { AutoSize = true, MaximumSize = new Size(700, 0), Tag = "muted", Margin = new Padding(3, 4, 3, 4),
-                Text = L.T("Windows не надає температуру процесора Ryzen без спеціального драйвера. DEADPIXEL автоматично підхоплює її з LibreHardwareMonitor, якщо той запущений (від адміністратора, можна згорнути в трей).",
-                           "Windows does not expose Ryzen CPU temperature without a special driver. DEADPIXEL picks it up automatically from LibreHardwareMonitor if it is running (as administrator; it can be minimized to the tray).") };
+                Text = L.T("Windows не надає температуру процесора Ryzen без спеціального драйвера. DEADPIXEL автоматично підхоплює її (і напруги материнської плати) з LibreHardwareMonitor, якщо той запущений від адміністратора. Версії 0.9.6 і новіші віддають дані лише через вебсервер: увімкніть Options → Remote Web Server → Run (порт 8085); запит брандмауера можна відхилити — DEADPIXEL читає його лише з цього комп'ютера.",
+                           "Windows does not expose Ryzen CPU temperature without a special driver. DEADPIXEL picks it up automatically (along with motherboard voltages) from LibreHardwareMonitor if it runs as administrator. Versions 0.9.6 and later share data only through their web server: turn on Options → Remote Web Server → Run (port 8085); you can decline the firewall prompt, DEADPIXEL reads it from this PC only.") };
             t.Controls.Add(info);
             t.SetColumnSpan(info, 2);
             var status = new Label { AutoSize = true, Margin = new Padding(3, 4, 3, 4), Tag = "warn" };
