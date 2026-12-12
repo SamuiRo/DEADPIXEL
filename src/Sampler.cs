@@ -623,6 +623,8 @@ namespace DeadPixel
             var val = WebValue(node.ContainsKey("Value") ? node["Value"] as string : null);
             var name = text.ToLowerInvariant();
             if (hw == "mb" && group == "voltages") Voltage(name, val, ref v12, ref vcore, ref vsoc);
+            // SuperIO плат MSI на AMD не має окремого каналу SoC — беремо телеметрію самого процесора ("VDDCR SoC")
+            else if (hw == "cpu" && group == "voltages" && name.Contains("soc") && !double.IsNaN(val) && val > 0) vsoc = val;
             else if (hw == "cpu" && group == "temperatures" && !double.IsNaN(val))
             {
                 int rank = TempRank(name);
